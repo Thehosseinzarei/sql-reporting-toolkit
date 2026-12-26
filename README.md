@@ -7,7 +7,7 @@ and exports the results to CSV and Excel.
 
 Built by **Hossein** — big data / Python automation / SQL reporting,
 MSc Computer Science student in Finland, with a background in financial
-data. Portfolio: <https://yavar0011.github.io/>
+data. Portfolio: <https://thehosseinzarei.github.io/>
 
 ## What it does
 
