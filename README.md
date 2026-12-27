@@ -127,6 +127,17 @@ sql-reporting-toolkit/
 └── LICENSE            # MIT
 ```
 
+## Tests
+
+```bash
+python -m unittest discover -s tests
+```
+
+Runs all eight reports against a small synthetic database and checks
+that only completed orders count, that revenue reconciles across the
+monthly / category / region reports, and that the repeat-purchase and
+top-customer figures are exact.
+
 ## Tech stack
 
 Python 3 · SQLite (CTEs, window functions) · pandas · openpyxl · argparse
