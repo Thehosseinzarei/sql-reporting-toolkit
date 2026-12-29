@@ -65,8 +65,8 @@ Indexes on `orders(order_date)`, `orders(customer_id)`,
 | Report | Question it answers | SQL technique |
 |---|---|---|
 | `monthly_revenue` | Revenue, orders, active customers, and average order value per month? | `GROUP BY strftime('%Y-%m', ...)`, `COUNT(DISTINCT ...)` |
-| `rolling_3m_avg_revenue` | What is the smoothed revenue trend? | CTE + `AVG() OVER (ORDER BY month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)` |
-| `yoy_growth` | How does each month compare with the same month last year? | CTE + `LAG(revenue, 12) OVER (ORDER BY month)` |
+| `rolling_3m_avg_revenue` | What is the smoothed revenue trend? | Recursive calendar CTE (empty months = €0) + `AVG() OVER (ROWS BETWEEN 2 PRECEDING ...)` |
+| `yoy_growth` | How does each month compare with the same month last year? | Recursive calendar CTE + `LAG(revenue, 12) OVER (ORDER BY month)`, so a missing month cannot shift the comparison |
 | `cohort_retention` | Of customers who first bought in month X, how many bought again 1, 2, 3 … months later? | CTEs: first purchase per customer, month-offset arithmetic, retention = active / cohort size |
 | `top_customers` | Who are the 20 most valuable customers, and what share of revenue are they? | CTE + `RANK() OVER (...)`, share via `SUM() OVER ()` |
 | `revenue_by_category` | Which categories drive revenue and gross margin? | JOIN `products`, margin from `unit_cost`, share via `SUM(SUM(...)) OVER ()` |
@@ -135,8 +135,10 @@ python -m unittest discover -s tests
 
 Runs all eight reports against a small synthetic database and checks
 that only completed orders count, that revenue reconciles across the
-monthly / category / region reports, and that the repeat-purchase and
-top-customer figures are exact.
+monthly / category / region reports, that the repeat-purchase and
+top-customer figures are exact, and that a month with no completed
+orders counts as €0 in the rolling average and cannot shift the
+year-on-year comparison to the wrong month.
 
 ## Tech stack
 

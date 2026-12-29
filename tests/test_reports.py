@@ -104,6 +104,42 @@ class TestReports(unittest.TestCase):
         yoy = run_report(self.conn, "yoy_growth")
         self.assertTrue(yoy["yoy_growth_pct"].isna().all())
 
+    def test_rolling_average_counts_empty_month_as_zero(self):
+        # March has no completed order. A 3-row window would average
+        # Jan+Feb+Apr for April; a 3-calendar-month window must use
+        # Feb + Mar(0) + Apr instead.
+        self.conn.execute(
+            "INSERT INTO orders VALUES (5, 1, 1, '2025-04-05', 1, 300.0,"
+            " 0.0, 300.0, 'completed', 'online')")
+        rolling = run_report(self.conn, "rolling_3m_avg_revenue")
+        self.assertEqual(list(rolling["month"]),
+                         ["2025-01", "2025-02", "2025-03", "2025-04"])
+        self.assertEqual(list(rolling["revenue_eur"]),
+                         [150.0, 200.0, 0.0, 300.0])
+        self.assertAlmostEqual(rolling.iloc[3]["rolling_3m_avg_eur"],
+                               round((200.0 + 0.0 + 300.0) / 3, 2))
+
+    def test_yoy_compares_same_calendar_month_despite_gap(self):
+        # Feb 2024 is missing entirely. Without a calendar spine,
+        # LAG(..., 12) would compare Jan 2025 against Dec 2023's row
+        # position and Mar 2025 against Jan 2024.
+        conn = make_conn()
+        conn.execute("DELETE FROM orders")
+        conn.executemany(
+            "INSERT INTO orders VALUES (?, 1, 1, ?, 1, ?, 0.0, ?,"
+            " 'completed', 'online')",
+            [(1, "2024-01-10", 100.0, 100.0),
+             (2, "2024-03-10", 300.0, 300.0),
+             (3, "2025-01-10", 150.0, 150.0),
+             (4, "2025-03-10", 150.0, 150.0)])
+        yoy = run_report(conn, "yoy_growth").set_index("month")
+        self.assertEqual(yoy.loc["2025-01", "yoy_growth_pct"], 50.0)
+        self.assertEqual(yoy.loc["2025-03", "yoy_growth_pct"], -50.0)
+        # Feb 2025 vs a zero-revenue Feb 2024: undefined, not a crash.
+        self.assertTrue(yoy.loc["2025-02", "yoy_growth_pct"] !=
+                        yoy.loc["2025-02", "yoy_growth_pct"])  # NaN
+        conn.close()
+
     def test_unknown_report_raises(self):
         with self.assertRaises(KeyError):
             run_report(self.conn, "no_such_report")

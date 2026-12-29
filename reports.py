@@ -42,14 +42,33 @@ REPORTS: dict[str, dict[str, str]] = {
     },
     "rolling_3m_avg_revenue": {
         "description": "What is the smoothed revenue trend (3-month rolling average)?",
-        "technique": "CTE for monthly totals + AVG() OVER (ROWS BETWEEN 2 PRECEDING ...)",
+        "technique": "Recursive calendar CTE fills months with no completed "
+                     "orders (revenue 0) so the window is 3 calendar months, "
+                     "not 3 rows; AVG() OVER (ROWS BETWEEN 2 PRECEDING ...)",
         "sql": """
-            WITH monthly AS (
+            WITH RECURSIVE monthly AS (
                 SELECT strftime('%Y-%m', order_date) AS month,
                        SUM(revenue)                  AS revenue
                 FROM orders
                 WHERE status = 'completed'
                 GROUP BY month
+            ),
+            bounds AS (
+                SELECT MIN(month) AS first_month, MAX(month) AS last_month
+                FROM monthly
+            ),
+            calendar(month) AS (
+                SELECT first_month FROM bounds WHERE first_month IS NOT NULL
+                UNION ALL
+                SELECT strftime('%Y-%m', calendar.month || '-01', '+1 month')
+                FROM calendar, bounds
+                WHERE calendar.month < bounds.last_month
+            ),
+            filled AS (
+                SELECT calendar.month AS month,
+                       COALESCE(monthly.revenue, 0) AS revenue
+                FROM calendar
+                LEFT JOIN monthly ON monthly.month = calendar.month
             )
             SELECT
                 month,
@@ -58,31 +77,51 @@ REPORTS: dict[str, dict[str, str]] = {
                     ORDER BY month
                     ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
                 ), 2) AS rolling_3m_avg_eur
-            FROM monthly
+            FROM filled
             ORDER BY month
         """,
     },
     "yoy_growth": {
         "description": "How does each month compare with the same month last year?",
-        "technique": "LAG(revenue, 12) OVER (ORDER BY month) window function",
+        "technique": "Recursive calendar CTE fills missing months first, so "
+                     "LAG(revenue, 12) really is the same month last year "
+                     "even when some month had no completed orders",
         "sql": """
-            WITH monthly AS (
+            WITH RECURSIVE monthly AS (
                 SELECT strftime('%Y-%m', order_date) AS month,
                        SUM(revenue)                  AS revenue
                 FROM orders
                 WHERE status = 'completed'
                 GROUP BY month
             ),
+            bounds AS (
+                SELECT MIN(month) AS first_month, MAX(month) AS last_month
+                FROM monthly
+            ),
+            calendar(month) AS (
+                SELECT first_month FROM bounds WHERE first_month IS NOT NULL
+                UNION ALL
+                SELECT strftime('%Y-%m', calendar.month || '-01', '+1 month')
+                FROM calendar, bounds
+                WHERE calendar.month < bounds.last_month
+            ),
+            filled AS (
+                SELECT calendar.month AS month,
+                       COALESCE(monthly.revenue, 0) AS revenue
+                FROM calendar
+                LEFT JOIN monthly ON monthly.month = calendar.month
+            ),
             with_lag AS (
                 SELECT month, revenue,
                        LAG(revenue, 12) OVER (ORDER BY month) AS revenue_prev_year
-                FROM monthly
+                FROM filled
             )
             SELECT
                 month,
                 ROUND(revenue, 2)           AS revenue_eur,
                 ROUND(revenue_prev_year, 2) AS revenue_same_month_prev_year_eur,
-                CASE WHEN revenue_prev_year IS NULL THEN NULL
+                CASE WHEN revenue_prev_year IS NULL OR revenue_prev_year = 0
+                          THEN NULL
                      ELSE ROUND(100.0 * (revenue - revenue_prev_year)
                                 / revenue_prev_year, 1)
                 END AS yoy_growth_pct
